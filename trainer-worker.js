@@ -8,9 +8,37 @@ function apply(s,m){let b=s.b.slice(),fresh=s.fresh.slice(),p=b[m.f],cap=!!b[m.t
 const legal=(s,f=-1)=>pseudo(s,f).filter(m=>!check(apply(s,m),s.t)),key=s=>s.b.map(p=>p||'.').join('')+s.t+':'+s.r+':'+s.fresh.map(x=>x?1:0).join('')+':'+(s.ep&&legal(s).some(m=>m.flag==='ep')?s.ep.t:'-');
 
 const BASE={P:100,N:340,B:520,R:460,Q:1050,advance:6,center:4,check:22,shelter:0,development:0};
-function evaluate(s,c,w=BASE){let v=0;for(let i=0;i<512;i++){let p=s.b[i];if(!p)continue;let k=p.toUpperCase(),a=C(i),color=side(p),h=home(color),n=w[k]||0;if(k==='P')n+=w.advance*(Math.abs(a[1]-h)+Math.abs(a[2]-h));else if(k==='K'){let shelter=0;for(const d of V){let q=add(a,d);if(inside(q)&&side(s.b[I(...q)])===color)shelter++}n+=w.shelter*shelter}else{n+=w.center*(10.5-a.reduce((n,x)=>n+Math.abs(x-3.5),0));if(a[1]!==h||a[2]!==h)n+=w.development}v+=color*c*n}return v}
-function repetitionCost(n,seen){const count=seen.get(key(n))||0;return [0,180,900,4500,100000000][Math.min(4,count)]}
-function ai(s,depth,w=BASE,rng=Math.random,seen=new Map()){let c=s.t,ms=legal(s);if(!ms.length)return null;let ranked=ms.map(m=>{let n=apply(s,m),cost=repetitionCost(n,seen),v=evaluate(n,c,w)+(check(n)?w.check:0)+rng()*3-cost;return {m,n,v,cost}}).sort((a,b)=>b.v-a.v);if(depth===1)return ranked[0].m;let best=null,high=-Infinity;for(const {m,n,cost} of ranked.slice(0,18)){let replies=legal(n),v=Infinity;if(!replies.length)v=check(n)?1e7:0;else if(cost>=100000000)v=-100000000;else for(const r of replies){let next=apply(n,r);v=Math.min(v,evaluate(next,c,w)-(check(next)?w.check:0)-cost);if(v<high)break}if(v>high){high=v;best=m}}return best||ranked[0].m}
+
+const END_COORD=Array.from({length:512},(_,i)=>C(i));
+const END_NEIGH=END_COORD.map(a=>V.map(d=>add(a,d)).filter(inside).map(a=>I(...a)));
+function endAttacked(b,t,army,ignore=-1){
+ const a=END_COORD[t];
+ for(const [f,k,color] of army){if(f===t)continue;const o=END_COORD[f],dx=a[0]-o[0],dy=a[1]-o[1],dz=a[2]-o[2],x=Math.abs(dx),y=Math.abs(dy),z=Math.abs(dz),n=Math.max(x,y,z),axes=(x>0)+(y>0)+(z>0);
+ if(k==='P'){if(x===1&&(dy===0||dy===color)&&(dz===0||dz===color)&&(dy||dz))return true;continue}
+ if(k==='N'){if(n===2&&x+y+z===3&&axes===2)return true;continue}
+ if(!n||(k==='K'&&n!==1)||(k==='R'&&axes!==1)||(k==='B'&&axes<2)||(x&&x!==n)||(y&&y!==n)||(z&&z!==n))continue;
+ const step=Math.sign(dx)+8*Math.sign(dy)+64*Math.sign(dz);let clear=true;for(let j=1;j<n;j++){let q=f+j*step;if(q!==ignore&&b[q]){clear=false;break}}if(clear)return true;
+ }return false;
+}
+function endgame(s,w){
+ let armies=[[],[]],material=[0,0],kings=[-1,-1],count=0;
+ for(let i=0;i<512;i++){let p=s.b[i];if(!p)continue;count++;if(count>16)return 0;let c=side(p),j=c===1?0:1,k=p.toUpperCase();armies[j].push([i,k,c]);if(k==='K')kings[j]=i;else material[j]+=w[k]||0}
+ if(kings.some(i=>i<0))return 0;
+ let total=0;
+ for(let j=0;j<2;j++){let other=1-j,adv=material[j]-material[other];if(adv<180||material[j]<300)continue;
+ let target=kings[other],a=END_COORD[target],own=kings[j],army=armies[j],safe=0;
+ for(let t of END_NEIGH[target]){if(side(s.b[t])===(other===0?1:-1))continue;if(!endAttacked(s.b,t,army,target))safe++}
+ let edge=a.reduce((n,x)=>n+Math.min(x,7-x),0);
+ let distance=(i)=>Math.max(...END_COORD[i].map((v,k)=>Math.abs(v-a[k])));
+ let approach=army.filter(p=>p[1]!=='K'&&p[1]!=='P').reduce((n,p)=>n+Math.max(0,7-distance(p[0])),0);
+ let threats=armies[other].filter(p=>p[1]!=='K'&&p[1]!=='P'&&endAttacked(s.b,p[0],army)).length;
+ let pressure=22*(26-safe)+24*(9-edge)+18*(7-distance(own))+7*approach+24*threats+(endAttacked(s.b,target,army)?45:0);
+ total+=(j===0?1:-1)*pressure*Math.min(1,adv/500);
+ }return total;
+}
+function evaluate(s,c,w=BASE){let v=0;for(let i=0;i<512;i++){let p=s.b[i];if(!p)continue;let k=p.toUpperCase(),a=C(i),color=side(p),h=home(color),n=w[k]||0;if(k==='P')n+=w.advance*(Math.abs(a[1]-h)+Math.abs(a[2]-h));else if(k==='K'){let shelter=0;for(const d of V){let q=add(a,d);if(inside(q)&&side(s.b[I(...q)])===color)shelter++}n+=w.shelter*shelter}else{n+=w.center*(10.5-a.reduce((n,x)=>n+Math.abs(x-3.5),0));if(a[1]!==h||a[2]!==h)n+=w.development}v+=color*c*n}return v+c*endgame(s,w)}
+function repetitionCost(n,seen){const count=seen.get(key(n))||0;return [0,30,120,600,100000000][Math.min(4,count)]}
+function ai(s,depth,w=BASE,rng=Math.random,seen=new Map()){let c=s.t,ms=legal(s);if(!ms.length)return null;let end=s.b.filter(Boolean).length<=16;let ranked=ms.map(m=>{let n=apply(s,m),cost=repetitionCost(n,seen),checking=check(n),v=evaluate(n,c,w)+(checking?w.check:0)+rng()*3-cost;return {m,n,v,cost,checking}}).sort((a,b)=>b.v-a.v);if(end){for(const a of ranked)if(a.checking&&!legal(a.n).length)return a.m}if(depth===1)return ranked[0].m;let best=null,high=-Infinity;const candidates=ranked.slice(0,18);if(end)for(const a of ranked.slice(18))if(a.checking&&a.cost<100000000)candidates.push(a);for(const {m,n,cost} of candidates){let replies=legal(n),v=Infinity;if(!replies.length)v=check(n)?1e7:0;else if(cost>=100000000)v=-100000000;else for(const r of replies){let next=apply(n,r),checking=check(next),score=evaluate(next,c,w)-(checking?w.check:0)-cost;if(end&&checking&&!legal(next).length)score=-1e7;v=Math.min(v,score);if(v<high)break}if(v>high){high=v;best=m}}return best||ranked[0].m}
 function random(seed){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 function match(job){let s=start(),rng=random(job.seed),seen=new Map(),candidate=job.color,lastFrame=0;for(let ply=0;;ply++){let ms=legal(s);if(job.stream&&(ply===0||Date.now()-lastFrame>=50||!ms.length)){lastFrame=Date.now();self.postMessage({type:'position',id:job.id,ply,board:s.b.slice(),turn:s.t,last:s.last,check:check(s),terminal:!ms.length?(check(s)?'mate':'stalemate'):null})}if(!ms.length)return {score:check(s)?(s.t===candidate?0:1):.5,reason:check(s)?'mate':'stalemate',ply};let k=key(s),n=(seen.get(k)||0)+1;seen.set(k,n);if(n>=5)return {score:-1,reason:'repetition',ply};if(s.b.filter(Boolean).length===2)return {score:.5,reason:'draw',ply};let m=ai(s,job.depth,s.t===candidate?job.candidate:job.opponent,rng,seen);s=apply(s,m)}}
 self.onmessage=e=>{try{self.postMessage({id:e.data.id,...match(e.data)})}catch(err){self.postMessage({id:e.data.id,error:String(err)})}};
